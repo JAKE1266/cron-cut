@@ -1,5 +1,9 @@
 # cron-cut
 
+[![CI](https://github.com/JAKE1266/cron-cut/actions/workflows/ci.yml/badge.svg)](https://github.com/JAKE1266/cron-cut/actions/workflows/ci.yml)
+
+> 源码：<https://github.com/JAKE1266/cron-cut> · 安装：`npm i github:JAKE1266/cron-cut`（或直接克隆运行）
+
 零依赖**定时任务面板**:5 字段 cron 解析、确定性调度引擎、任务持久化、CLI daemon 与 Web 面板双入口。纯 Node.js(≥18)。
 
 ## 快速开始
