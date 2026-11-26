@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>cron-cut</title>
+  <style>
+    :root{
+      --bg:#0a0b0f; --bg2:#12141a; --card:#151821; --card2:#1b1f2a;
+      --line:#252a36; --line2:#323847;
+      --fg:#e8eaf0; --dim:#8b93a7; --dimmer:#5d6478;
+      --accent:#6366f1; --ok:#22c55e; --err:#ef4444; --warn:#f59e0b;
+      --r:14px;
+    }
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;min-height:100vh}
+    header{border-bottom:1px solid var(--line);padding:14px 24px;display:flex;gap:12px;align-items:center}
+    .logo{font-size:16px;font-weight:700}
+    .sub{font-size:12px;color:var(--dimmer)}
+    .layout{max-width:1100px;margin:0 auto;padding:20px;display:flex;flex-direction:column;gap:14px}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px}
+    .card-h{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--dimmer);margin-bottom:10px}
+    form.add{display:flex;gap:8px;flex-wrap:wrap}
+    input{background:var(--bg2);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:9px 12px;font:inherit}
+    input:focus{outline:none;border-color:var(--accent)}
+    input.n{width:170px} input.c{width:190px;font-family:ui-monospace,monospace} input.cmd{flex:1;min-width:220px;font-family:ui-monospace,monospace}
+    button{font:inherit;font-weight:600;cursor:pointer;border:0;border-radius:8px;padding:8px 15px;background:var(--card2);color:var(--fg);border:1px solid var(--line2)}
+    button.pri{background:linear-gradient(135deg,var(--accent),#8b5cf6);border:0;color:#fff}
+    button.danger{color:var(--err)}
+    button:disabled{opacity:.4;cursor:not-allowed}
+    table{width:100%;border-collapse:collapse;font-size:13px}
+    th{color:var(--dimmer);text-align:left;padding:6px 10px;border-bottom:1px solid var(--line2);font-size:11px;text-transform:uppercase}
+    td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+    td.cron{font-family:ui-monospace,monospace;color:#a5b4fc}
+    td.cmd{font-family:ui-monospace,monospace;font-size:12px;color:var(--dim);word-break:break-all}
+    td.time{font-variant-numeric:tabular-nums;color:var(--dim);font-size:12px}
+    .pill{font-size:10.5px;font-weight:700;padding:3px 8px;border-radius:6px;white-space:nowrap}
+    .pill.ok{background:rgba(34,197,94,.15);color:var(--ok)}
+    .pill.bad{background:rgba(239,68,68,.15);color:var(--err)}
+    .pill.off{background:var(--card2);color:var(--dimmer)}
+    .errbox{background:rgba(239,68,68,.12);border:1px solid var(--err);border-radius:9px;padding:10px 14px;color:var(--err);font-size:13px;display:none}
+    .evt{font:11px/1.7 ui-monospace,monospace;color:var(--dimmer);max-height:120px;overflow-y:auto}
+    .empty{color:var(--dimmer);padding:22px;text-align:center}
+    .preview{font-size:11.5px;color:var(--dimmer);margin-top:8px;font-family:ui-monospace,monospace;word-break:break-all}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="logo">⏰ cron-cut</div>
+    <span class="sub">零依赖定时任务面板 · 调度器随服务运行</span>
+  </header>
+
+  <div class="layout">
+    <div class="card">
+      <div class="card-h">➕ 添加任务</div>
+      <form class="add" id="addForm">
+        <input class="n" id="fName" placeholder="任务名称" required>
+        <input class="c" id="fCron" placeholder="cron,如 0 9 * * 1-5" required>
+        <input class="cmd" id="fCmd" placeholder="命令,如 node backup.js" required>
+        <button type="submit" class="pri">添加</button>
+      </form>
+      <div class="preview" id="preview"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">任务列表 <span id="jobCount"></span></div>
+      <table>
+        <thead><tr><th>名称</th><th>cron</th><th>命令</th><th>状态</th><th>上次运行</th><th>下次运行</th><th>操作</th></tr></thead>
+        <tbody id="jobRows"></tbody>
+      </table>
+      <div id="noJobs" class="empty" style="display:none">还没有定时任务</div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">事件流</div>
+      <div class="evt" id="evtBox"></div>
+    </div>
+
+    <div class="errbox" id="err"></div>
+  </div>
+
+  <script>
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+    const clock = (ms) => (ms == null ? '—' : new Date(ms).toLocaleString('zh-CN', { hour12: false }))
+    const $ = (id) => document.getElementById(id)
+    let previewTimer = null
+
+    function showErr(m) { $('err').textContent = m; $('err').style.display = 'block' }
+    function hideErr() { $('err').style.display = 'none' }
+
+    async function api(path, opts) {
+      const res = await fetch(path, opts)
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
+      return data
+    }
+
+    async function refresh() {
+      try {
+        const d = await api('/api/jobs')
+        $('jobCount').textContent = `(${d.jobs.length})`
+        $('jobRows').innerHTML = d.jobs.length ? d.jobs.map((j) => `
+          <tr>
+            <td>${esc(j.name)}</td>
+            <td class="cron">${esc(j.cron)}</td>
+            <td class="cmd">${esc(j.command)}</td>
+            <td>${j.enabled === false ? '<span class="pill off">停用</span>' : j.lastResult ? (j.lastResult.ok ? '<span class="pill ok">✓</span>' : `<span class="pill bad">✗ ${j.lastResult.code ?? 'ERR'}</span>`) : '<span class="pill off">待运行</span>'}</td>
+            <td class="time">${clock(j.lastRunAt)}</td>
+            <td class="time">${clock(j.nextRunAt)}</td>
+            <td>
+              <button data-run="${esc(j.id)}">运行</button>
+              <button class="danger" data-del="${esc(j.id)}">删除</button>
+            </td>
+          </tr>`).join('') : (() => { $('noJobs').style.display = 'block'; return '' })()
+        if (!d.jobs.length) $('noJobs').style.display = 'block'
+        for (const b of $('jobRows').querySelectorAll('[data-run]')) {
+          b.addEventListener('click', async () => {
+            hideErr()
+            b.disabled = true
+            try {
+              const r = await api(`/api/jobs/${encodeURIComponent(b.dataset.run)}/run`, { method: 'POST' })
+              showErr(r.ok ? `执行完成 ✓(${r.result.durationMs}ms)` : `执行失败 ✗ code=${r.result.code}`)
+            } catch (e) { showErr('运行失败: ' + e.message) }
+            b.disabled = false
+            refresh()
+          })
+        }
+        for (const b of $('jobRows').querySelectorAll('[data-del]')) {
+          b.addEventListener('click', async () => {
+            if (!confirm('删除这个任务?')) return
+            await api(`/api/jobs/${encodeURIComponent(b.dataset.del)}`, { method: 'DELETE' })
+            refresh()
+          })
+        }
+        $('evtBox').innerHTML = (d.events ?? []).map((e) => {
+          const t = e.kind === 'replay' || e.type === 'fire' ? '▶ 触发' : e.type === 'manual' ? '⏵ 手动' : e.type ?? e.kind
+          return `<div>${clock(e.t)} ${esc(t)} ${esc(e.taskId ?? '')}${e.error ? ' ' + esc(e.error) : ''}</div>`
+        }).join('') || '<div>暂无事件</div>'
+      } catch (e) { showErr('加载失败: ' + e.message) }
+    }
+
+    $('fCron').addEventListener('input', () => {
+      clearTimeout(previewTimer)
+      const expr = $('fCron').value.trim()
+      if (!expr) { $('preview').textContent = ''; return }
+      previewTimer = setTimeout(async () => {
+        try {
+          const p = await api(`/api/preview?cron=${encodeURIComponent(expr)}`)
+          $('preview').textContent = `${p.describe} · 下次:${p.times[0]?.iso ?? ''}`
+          $('preview').style.color = 'var(--dimmer)'
+        } catch (e) { $('preview').textContent = '✗ ' + e.message; $('preview').style.color = 'var(--err)' }
+      }, 300)
+    })
+
+    $('addForm').addEventListener('submit', async (ev) => {
+      ev.preventDefault()
+      hideErr()
+      try {
+        await api('/api/jobs', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: $('fName').value.trim(), cron: $('fCron').value.trim(), command: $('fCmd').value.trim() }),
+        })
+        $('fName').value = ''; $('fCron').value = ''; $('fCmd').value = ''
+        $('preview').textContent = ''
+        refresh()
+      } catch (e) { showErr('添加失败: ' + e.message) }
+    })
+
+    refresh()
+    setInterval(refresh, 3000)
+  </script>
+</body>
+</html>

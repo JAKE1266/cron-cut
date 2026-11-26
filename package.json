@@ -1,0 +1,9 @@
+{
+  "name": "cron-cut",
+  "version": "0.1.0",
+  "description": "零依赖定时任务面板:5 字段 cron 解析、确定性调度引擎、任务持久化、CLI daemon + Web 面板",
+  "type": "module",
+  "scripts": { "test": "node test/cron.test.mjs && node test/engine.test.mjs && node test/server.test.mjs && node test/syntax.test.mjs" },
+  "engines": { "node": ">=18" },
+  "license": "MIT"
+}
